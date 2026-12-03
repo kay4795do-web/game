@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Chem Sandbox</title>
+<style>
+:root{--bg:#f2f3f6;--fg:#171a21;--card:#fff;--bd:#cfd3dc;--ac:#2f6df6;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f1218;--fg:#e6e9f0;--card:#181c25;--bd:#2c3240;--ac:#6b9bff}}
+:root[data-theme="dark"]{--bg:#0f1218;--fg:#e6e9f0;--card:#181c25;--bd:#2c3240;--ac:#6b9bff}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+header{display:flex;gap:12px;align-items:baseline;padding:10px 14px;flex-wrap:wrap}
+h1{font-size:18px;margin:0}#info{font-size:13px;opacity:.75}
+main{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:12px;padding:0 14px 14px}
+@media(max-width:860px){main{grid-template-columns:1fr}}
+canvas{width:100%;aspect-ratio:200/120;image-rendering:pixelated;background:#0b0d12;border:1px solid var(--bd);border-radius:8px;touch-action:none;display:block}
+.wrap{position:relative}#ring{position:absolute;pointer-events:none;border:1.5px solid #fff;mix-blend-mode:difference;border-radius:50%;display:none}#selname{font-weight:600;color:var(--ac)}
+.ctl{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:8px 0}
+button,input[type=text]{font:inherit;color:var(--fg);background:var(--card);border:1px solid var(--bd);border-radius:6px;padding:5px 9px}
+button{cursor:pointer}button.on{border-color:var(--ac);outline:1px solid var(--ac)}
+#log{background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:8px 10px;min-height:60px;font-size:13px;line-height:1.5}
+#log b{color:var(--ac)}aside{background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:8px;display:flex;flex-direction:column;gap:8px;max-height:80vh}
+#q{width:100%}#tabs{display:flex;gap:6px;flex-wrap:wrap}
+#pal{overflow:auto;display:grid;grid-template-columns:1fr 1fr;gap:5px;align-content:start}
+#pal button{display:flex;gap:6px;align-items:center;text-align:left;padding:4px 6px;font-size:12px}
+#pal i{width:14px;height:14px;border-radius:3px;flex:none;border:1px solid #0004}
+#pal small{opacity:.55;margin-left:auto;font-size:10px}
+#brv{display:inline-block;min-width:2ch;font-variant-numeric:tabular-nums}
+</style></head><body>
+<header><h1>⚗️ Chem Sandbox</h1><span id="selname"></span><span id="info">Hover the canvas to inspect a cell</span><span style="opacity:.6;font-size:12px">Scroll or [ ] = brush size · Space = pause · Ctrl+Z / Ctrl+Y = undo / redo</span></header>
+<main>
+<div>
+<div class="wrap"><canvas id="cv" width="200" height="120"></canvas><div id="ring"></div></div>
+<div class="ctl">
+<label>Brush <input type="range" id="br" min="0" max="60" value="3"> <span id="brv">3</span></label>
+<button id="pz">Pause</button><button id="cl">Clear</button><button id="un">↶ Undo</button><button id="re">↷ Redo</button><button id="sv">Save</button><button id="ld">Load</button><label>Speed <input type="range" id="sp" min="1" max="5" value="1"></label>
+<label><input type="checkbox" id="hv"> Heat view</label>
+<label><input type="checkbox" id="phv"> pH view</label>
+<label><input type="checkbox" id="air" checked> Air (O₂ available for burning)</label>
+</div>
+<div id="log"><b>Reaction log</b> – real equations appear here as reactions happen. Try Sodium + Water, or Zinc + Hydrochloric Acid. Use 🌀 Mix to stir powders and liquids together.</div>
+</div>
+<aside><input type="text" id="q" placeholder="Search materials…"><div id="tabs"></div><div id="pal"></div></aside>
+</main>
+<script>
+const W=200,H=120,N=W*H,AIR=.00129,MW=4.46e-5;
+const M=[],ID={};
+const hx=h=>[1,3,5].map(i=>parseInt(h.substr(i,2),16));
+const mx=(a,b,t)=>a.map((v,i)=>v+(b[i]-v)*t|0);
+const DC={w:.08,p:.05,l:.12,g:.08};
+function add(k,n,col,s,d,o={}){ID[k]=M.length;M.push({k,n,s,d,c:typeof col=='string'?hx(col):col,cat:o.cat||'Compounds',hot:o.hot,cold:o.cold,t0:o.t,cond:o.cond??DC[s]})}
+add('','Empty','#000000','e',AIR,{cat:'-',cond:.04});
+const P=(k,n,c,d,o)=>add(k,n,c,'p',d,o),L=(k,n,c,d,o)=>add(k,n,c,'l',d,o),S=(k,n,c,d,o)=>add(k,n,c,'w',d,o),G=(k,n,c,mm,o)=>add(k,n,c,'g',mm*MW,o);
+function el(k,n,col,mp,bp,d,mm,ty){
+ const c=hx(col),mt=mp>250,metal=ty=='w'&&bp>600&&mp>50,o={cat:'Elements'};
+ const lc=mt?mx(c,[255,120,30],.6):mx(c,[190,220,255],.4),gc=mx(c,[12,14,20],.5);
+ add(k,mp<0?'Solid '+n:n,c,ty,d,{...o,hot:[mp,k+'_l'],t:Math.min(20,mp-30),cond:metal?.4:undefined});
+ add(k+'_l',(mt?'Molten ':'Liquid ')+n,lc,'l',d*.9,{...o,cold:[mp,k],hot:[bp,k+'_g'],t:(mp<20&&bp>20)?20:Math.min(mp+30,(mp+bp)/2),cond:metal?.4:.12});
+ add(k+'_g',n+(mt?' Vapor':' Gas'),gc,'g',mm*MW,{...o,cold:[bp,k+'_l'],t:Math.max(20,bp+25)});
+}
+// name,color,melt°C,boil°C,density,molar mass,type
+el('H2','Hydrogen','#dde6ff',-259,-253,.07,2,'w');el('He','Helium','#ffe9a8',-272,-269,.15,4,'w');
+el('Li','Lithium','#c9c9d4',181,1342,.53,6.9,'w');el('C','Carbon (graphite)','#2b2b2b',3550,4027,2.2,12,'p');
+el('N2','Nitrogen','#cfe0ff',-210,-196,.81,28,'w');el('O2','Oxygen','#a8d8ff',-218,-183,1.14,32,'w');
+el('F2','Fluorine','#e8f5a0',-220,-188,1.5,38,'w');el('Ne','Neon','#ff8a65',-249,-246,1.2,20,'w');
+el('Na','Sodium','#b8b8c8',98,883,.97,23,'w');el('Mg','Magnesium','#d0d3d8',650,1090,1.74,24.3,'w');
+el('Al','Aluminium','#c4c9d1',660,2470,2.7,27,'w');el('Si','Silicon','#6b6f7a',1414,3265,2.33,28,'p');
+el('P','White Phosphorus','#e6dd9a',44,280,1.82,31,'p');el('S','Sulfur','#e8d83a',115,445,2.07,32,'p');
+el('Cl2','Chlorine','#b9e36a',-101,-34,1.9,71,'w');el('Ar','Argon','#c8a2ff',-189,-186,1.4,40,'w');
+el('K','Potassium','#a9a9b8',63,759,.86,39,'w');el('Ca','Calcium','#cfcfc4',842,1484,1.55,40,'w');
+el('Ti','Titanium','#9aa0aa',1668,3287,4.5,48,'w');el('Cr','Chromium','#aab3c0',1907,2671,7.2,52,'w');
+el('Fe','Iron','#7a7f88',1538,2862,7.87,56,'w');el('Ni','Nickel','#b5b8bd',1455,2913,8.9,59,'w');
+el('Cu','Copper','#c8733a',1085,2562,8.96,63.5,'w');el('Zn','Zinc','#9fb2c0',420,907,7.14,65,'w');
+el('Br2','Bromine','#8b1a10',-7,59,3.1,160,'w');el('Ag','Silver','#e3e6ea',962,2162,10.5,108,'w');
+el('Sn','Tin','#c1c6cc',232,2602,7.3,119,'w');el('I2','Iodine','#4a2c6e',114,184,4.93,254,'p');
+el('Au','Gold','#ffcf33',1064,2856,19.3,197,'w');el('Hg','Mercury','#cfd3d6',-39,357,13.5,201,'w');
+el('Pb','Lead','#5c6370',328,1749,11.3,207,'w');
+// Materials
+const MT={cat:'Materials'};
+S('Ice','Ice','#bfe6ff',.92,{...MT,hot:[0,'Water'],t:-10});
+L('Water','Water','#3b78e7',1,{...MT,cold:[0,'Ice'],hot:[100,'Steam']});
+G('Steam','Steam','#d6dfea',18,{...MT,cold:[100,'Water'],t:125});
+L('Saltwater','Salt Water','#4a8ae0',1.03,{...MT,cold:[-2,'Ice'],hot:[102,'Steam']});
+S('Wall','Wall (inert)','#4a4f5a',99,{...MT,cond:.02});
+P('Sand','Sand (SiO₂)','#e2c87a',1.6,{...MT,hot:[1700,'MoltenGlass']});
+S('Glass','Glass','#a8dbe8',2.5,{...MT,hot:[1400,'MoltenGlass'],cond:.05});
+L('MoltenGlass','Molten Glass','#ff9a3c',2.4,{...MT,cold:[1400,'Glass'],t:1500});
+S('Stone','Stone','#7d7f84',2.7,{...MT,hot:[1000,'Lava']});
+L('Lava','Lava','#ff4a1a',2.6,{...MT,cold:[900,'Stone'],t:1200});
+P('Dirt','Dirt','#6b4a2f',1.3,MT);S('Wood','Wood','#8a5a2b',.6,MT);P('Coal','Coal','#2a2a2e',1.4,MT);
+P('Ash','Ash','#9a9a9a',.5,MT);P('Sugar','Sugar (C₁₂H₂₂O₁₁)','#fafafa',1.6,MT);
+P('Gunpowder','Gunpowder','#3b3b3b',1,MT);L('Oil','Oil','#3a2a15',.85,MT);
+L('Ethanol','Ethanol','#c9e8ff',.79,{...MT,hot:[78,'Ethanol_g']});
+G('Ethanol_g','Ethanol Vapor','#bcd8f0',46,{...MT,cold:[78,'Ethanol'],t:90});
+G('Fire','Fire','#ff7a1a',13,{...MT,t:800});G('Smoke','Smoke','#555a63',25,MT);
+// Compounds: gases
+G('CO2_g','Carbon Dioxide','#9aa5ad',44,{cold:[-78,'DryIce']});S('DryIce','Dry Ice (solid CO₂)','#e8f0f5',1.56,{hot:[-78,'CO2_g'],t:-85});
+G('CH4_g','Methane','#8fcf8f',16);G('NH3_g','Ammonia','#b8e0ff',17);G('HCl_g','Hydrogen Chloride','#e0f0b0',36.5);
+G('SO2_g','Sulfur Dioxide','#d9d9a0',64);G('NO2_g','Nitrogen Dioxide','#c0601c',46);
+// liquids (aqueous solutions)
+[['HCl','Hydrochloric Acid','#d8f09a',1.05],['H2SO4','Sulfuric Acid','#e6e2a0',1.84],['HNO3','Nitric Acid','#e8d890',1.5],
+['NaOH','Sodium Hydroxide (aq)','#cfe0ff',1.1],['KOH','Potassium Hydroxide (aq)','#cfe0f0',1.1],['LiOH','Lithium Hydroxide (aq)','#d0e4f0',1.1],
+['Limewater','Limewater Ca(OH)₂','#dfe8f4',1],['Vinegar','Vinegar (CH₃COOH)','#e4cf9a',1.01],['NaOAc','Sodium Acetate (aq)','#e6efe4',1.1],
+['CuSO4','Copper(II) Sulfate (aq)','#2f7ce0',1.15],['FeSO4','Iron(II) Sulfate (aq)','#a8d8a8',1.1],['ZnSO4','Zinc Sulfate (aq)','#e6eef2',1.1],
+['ZnCl2','Zinc Chloride (aq)','#e0e8ee',1.1],['MgCl2','Magnesium Chloride (aq)','#dff0e8',1.1],['FeCl2','Iron(II) Chloride (aq)','#c8e0a0',1.1],
+['AlCl3','Aluminium Chloride (aq)','#ecebd8',1.1],['CaCl2','Calcium Chloride (aq)','#e8eaf0',1.1],['AgNO3','Silver Nitrate (aq)','#e8f0f8',1.3],
+['NaNO3','Sodium Nitrate (aq)','#eef2f6',1.1],['CuNO32','Copper(II) Nitrate (aq)','#2aa0d8',1.2],['PbNO32','Lead(II) Nitrate (aq)','#f0f0f0',1.3],
+['KI','Potassium Iodide (aq)','#efeaf5',1.2],['KNO3','Potassium Nitrate (aq)','#eef0f6',1.1]].forEach(a=>L(...a));
+// powders / salts / oxides
+P('Salt','Table Salt (NaCl)','#f4f4f4',2.16,{hot:[801,'NaCl_l']});L('NaCl_l','Molten NaCl','#ffa860',1.5,{cold:[801,'Salt'],t:830});
+[['NaHCO3','Baking Soda (NaHCO₃)','#fafafa',2.2],['CaCO3','Limestone / Chalk (CaCO₃)','#ece8dc',2.7],['CaO','Quicklime (CaO)','#f1ede2',3.3],
+['Rust','Rust (Fe₂O₃)','#9a3b1e',5.2],['Al2O3','Alumina (Al₂O₃)','#f0f0f5',3.9],['MgO','Magnesium Oxide','#f4f4f4',3.6],
+['CuO','Copper(II) Oxide','#1c1c1c',6.3],['P4O10','Phosphorus Pentoxide','#fafaf0',2.4],['AgCl','Silver Chloride','#f0efe6',5.6],
+['PbI2','Lead(II) Iodide (golden)','#f2c200',6.2],['NH4Cl','Ammonium Chloride','#fbfbfb',1.5]].forEach(a=>P(...a));
+// extra products for new reactions
+[['KCl','Potassium Chloride (aq)','#eef2f4',1.1],['Na2SO4','Sodium Sulfate (aq)','#eef0f4',1.1],['K2SO4','Potassium Sulfate (aq)','#eef0f4',1.1],['NH3aq','Ammonia Solution (aq)','#c4e4ff',.95],['H2SO3','Sulfurous Acid (aq)','#e8e6b0',1.03],['CaOAc','Calcium Acetate (aq)','#ece8dc',1.1],['CaNO32','Calcium Nitrate (aq)','#e8eaf0',1.1],['MgSO4','Magnesium Sulfate (aq)','#eaf2ee',1.1],['Al2SO43','Aluminium Sulfate (aq)','#ecebd8',1.1],['MgNO32','Magnesium Nitrate (aq)','#eaf2ee',1.1],['ZnNO32','Zinc Nitrate (aq)','#e6eef2',1.1],['FeNO32','Iron(II) Nitrate (aq)','#b8d8a0',1.1],['AlNO33','Aluminium Nitrate (aq)','#ecebd8',1.1]].forEach(a=>L(...a));
+[['Na2O','Sodium Oxide','#f2f0ea',2.3],['K2O','Potassium Oxide','#eeeae0',2.3],['Li2O','Lithium Oxide','#f4f2ee',2],['CaSO4','Calcium Sulfate','#f6f6f2',2.3],['PbCl2','Lead(II) Chloride','#f4f4f0',5.9],['AgI','Silver Iodide (yellow)','#e8e070',5.7],['HgS','Mercury(II) Sulfide (cinnabar)','#b3221c',8.1],['FeS','Iron(II) Sulfide','#3a352f',4.8],['ZnS','Zinc Sulfide','#e8ecda',4],['CuS','Copper(II) Sulfide','#1a2030',4.7],['Na2CO3','Sodium Carbonate','#f2f2f2',2.5]].forEach(a=>P(...a));
+G('CO_g','Carbon Monoxide','#a8b0b8',28);
+// resolve phase links
+M.forEach(m=>{for(const f of['hot','cold'])if(m[f]){const t=ID[m[f][1]];if(t==null){console.warn('missing',m[f][1]);m[f]=null}else m[f]=[m[f][0],t]}});
+const FIRE=ID.Fire,SMOKE=ID.Smoke,O2=ID.O2_g;
+// ---- Reactions: [A,B,newA,newB,minTemp,prob,heat,equation,extraGasNearA]
+const RX=new Map(),B={};
+const pk=k=>k=='='?-1:k=='0'?0:ID[k];
+function R(a,b,pa,pb,mT,pr,h,eq,ex){const A=ID[a],Bb=ID[b],x=pk(pa),y=pk(pb),e=ex?ID[ex]:-1;
+ if(A==null||Bb==null||x==null||y==null){console.warn('skip',eq);return}
+ const add1=(p,q,u,v)=>{const k=p*1000+q;if(!RX.has(k))RX.set(k,[]);RX.get(k).push({pa:u,pb:v,T:mT||-999,pr,h,eq,ex:e})};
+ add1(A,Bb,x,y);if(A!=Bb)add1(Bb,A,y,x)}
+[
+['Na','Water','H2_g','NaOH',0,.25,150,'2Na + 2H₂O → 2NaOH + H₂'],['Na_l','Water','H2_g','NaOH',0,.5,300,'2Na + 2H₂O → 2NaOH + H₂'],
+['Li','Water','H2_g','LiOH',0,.12,60,'2Li + 2H₂O → 2LiOH + H₂'],['K','Water','H2_g','KOH',0,.4,700,'2K + 2H₂O → 2KOH + H₂ (heat ignites the H₂)'],
+['Ca','Water','H2_g','Limewater',0,.05,40,'Ca + 2H₂O → Ca(OH)₂ + H₂'],['CaO','Water','Limewater','0',0,.2,250,'CaO + H₂O → Ca(OH)₂ (very exothermic)'],
+['Mg','HCl','H2_g','MgCl2',0,.1,30,'Mg + 2HCl → MgCl₂ + H₂'],['Zn','HCl','H2_g','ZnCl2',0,.05,15,'Zn + 2HCl → ZnCl₂ + H₂'],
+['Fe','HCl','H2_g','FeCl2',0,.02,10,'Fe + 2HCl → FeCl₂ + H₂'],['Al','HCl','H2_g','AlCl3',0,.03,20,'2Al + 6HCl → 2AlCl₃ + 3H₂'],
+['Zn','H2SO4','H2_g','ZnSO4',0,.05,15,'Zn + H₂SO₄ → ZnSO₄ + H₂'],['Cu','HNO3','NO2_g','CuNO32',0,.05,40,'Cu + 4HNO₃ → Cu(NO₃)₂ + 2NO₂ + 2H₂O'],
+['Fe','CuSO4','Cu','FeSO4',0,.05,20,'Fe + CuSO₄ → FeSO₄ + Cu (displacement)'],['Zn','CuSO4','Cu','ZnSO4',0,.06,20,'Zn + CuSO₄ → ZnSO₄ + Cu (displacement)'],
+['Cu','AgNO3','Ag','CuNO32',0,.04,10,'Cu + 2AgNO₃ → Cu(NO₃)₂ + 2Ag (displacement)'],
+['Fe','Water','Rust','=',0,.0007,0,'4Fe + 3O₂ + 6H₂O → 4Fe(OH)₃ (rusting needs water + oxygen)'],['Fe','Saltwater','Rust','=',0,.004,0,'Rusting is faster in salt water (electrolyte)'],
+['HCl','NaOH','Salt','Water',0,.5,40,'HCl + NaOH → NaCl + H₂O (neutralisation)'],['HNO3','NaOH','NaNO3','Water',0,.5,60,'HNO₃ + NaOH → NaNO₃ + H₂O (neutralisation)'],
+['HCl','Limewater','CaCl2','Water',0,.4,40,'2HCl + Ca(OH)₂ → CaCl₂ + 2H₂O (neutralisation)'],
+['HCl','CaCO3','CO2_g','CaCl2',0,.2,10,'CaCO₃ + 2HCl → CaCl₂ + H₂O + CO₂'],['HCl','NaHCO3','Saltwater','CO2_g',0,.4,0,'NaHCO₃ + HCl → NaCl + H₂O + CO₂'],
+['Vinegar','NaHCO3','CO2_g','NaOAc',0,.4,0,'NaHCO₃ + CH₃COOH → CH₃COONa + H₂O + CO₂'],
+['CO2_g','Limewater','CaCO3','Water',0,.3,0,'CO₂ + Ca(OH)₂ → CaCO₃↓ + H₂O (limewater test)'],
+['HCl_g','Water','HCl','0',0,.5,30,'HCl(g) + H₂O → H⁺(aq) + Cl⁻(aq)'],['NH3_g','HCl_g','NH4Cl','0',0,.5,50,'NH₃ + HCl → NH₄Cl (white smoke)'],
+['H2_g','Cl2_g','HCl_g','HCl_g',250,.5,300,'H₂ + Cl₂ → 2HCl'],['Na','Cl2_g','Salt','0',0,.3,500,'2Na + Cl₂ → 2NaCl'],['Na_l','Cl2_g','Salt','0',0,.5,500,'2Na + Cl₂ → 2NaCl'],
+['Salt','Water','Saltwater','0',0,.02,0,'NaCl(s) → Na⁺(aq) + Cl⁻(aq) (dissolving)'],
+['AgNO3','Salt','AgCl','NaNO3',0,.4,0,'AgNO₃ + NaCl → AgCl↓ + NaNO₃ (precipitation)'],['AgNO3','Saltwater','AgCl','NaNO3',0,.4,0,'AgNO₃ + NaCl → AgCl↓ + NaNO₃ (precipitation)'],
+['PbNO32','KI','PbI2','KNO3',0,.5,0,'Pb(NO₃)₂ + 2KI → PbI₂↓ + 2KNO₃ (golden rain)'],
+['H2SO4','Sugar','=','C',0,.15,60,'C₁₂H₂₂O₁₁ →(H₂SO₄) 12C + 11H₂O (dehydration)','Steam'],
+['Al_l','Rust','Al2O3','Fe_l',600,.6,1800,'2Al + Fe₂O₃ → Al₂O₃ + 2Fe (thermite)'],['Al','Rust','Al2O3','Fe_l',600,.6,1800,'2Al + Fe₂O₃ → Al₂O₃ + 2Fe (thermite)'],
+['Fire','Water','0','Steam',0,.3,0,'H₂O(l) → H₂O(g): evaporative cooling puts the fire out'],
+['Lava','Water','Stone','Steam',0,.2,0,'Lava cools and solidifies; water flashes to steam']
+].forEach(r=>R(...r));
+[
+// neutralisation
+['HCl','KOH','KCl','Water',0,.5,40,'HCl + KOH → KCl + H₂O (neutralisation)'],
+['H2SO4','NaOH','Na2SO4','Water',0,.5,60,'H₂SO₄ + 2NaOH → Na₂SO₄ + 2H₂O (neutralisation)'],
+['H2SO4','KOH','K2SO4','Water',0,.5,60,'H₂SO₄ + 2KOH → K₂SO₄ + 2H₂O (neutralisation)'],
+['HNO3','KOH','KNO3','Water',0,.5,60,'HNO₃ + KOH → KNO₃ + H₂O (neutralisation)'],
+['H2SO4','Limewater','CaSO4','Water',0,.4,50,'H₂SO₄ + Ca(OH)₂ → CaSO₄ + 2H₂O (neutralisation)'],
+['Vinegar','NaOH','NaOAc','Water',0,.4,20,'CH₃COOH + NaOH → CH₃COONa + H₂O (neutralisation)'],
+// acid + carbonate
+['H2SO4','CaCO3','CO2_g','CaSO4',0,.2,10,'CaCO₃ + H₂SO₄ → CaSO₄ + H₂O + CO₂'],
+['HNO3','CaCO3','CO2_g','CaNO32',0,.2,10,'CaCO₃ + 2HNO₃ → Ca(NO₃)₂ + H₂O + CO₂'],
+['Vinegar','CaCO3','CO2_g','CaOAc',0,.15,0,'CaCO₃ + 2CH₃COOH → Ca(CH₃COO)₂ + H₂O + CO₂'],
+['H2SO4','NaHCO3','CO2_g','Na2SO4',0,.4,0,'2NaHCO₃ + H₂SO₄ → Na₂SO₄ + 2H₂O + 2CO₂'],
+// displacement (reactivity series)
+['Mg','AgNO3','Ag','MgNO32',0,.06,25,'Mg + 2AgNO₃ → Mg(NO₃)₂ + 2Ag (displacement)'],
+['Zn','AgNO3','Ag','ZnNO32',0,.06,20,'Zn + 2AgNO₃ → Zn(NO₃)₂ + 2Ag (displacement)'],
+['Fe','AgNO3','Ag','FeNO32',0,.05,15,'Fe + 2AgNO₃ → Fe(NO₃)₂ + 2Ag (displacement)'],
+['Al','AgNO3','Ag','AlNO33',0,.05,25,'Al + 3AgNO₃ → Al(NO₃)₃ + 3Ag (displacement)'],
+['Mg','CuSO4','Cu','MgSO4',0,.07,30,'Mg + CuSO₄ → MgSO₄ + Cu (displacement)'],
+['Al','CuSO4','Cu','Al2SO43',0,.05,30,'2Al + 3CuSO₄ → Al₂(SO₄)₃ + 3Cu (displacement)'],
+['Mg','PbNO32','Pb','MgNO32',0,.06,25,'Mg + Pb(NO₃)₂ → Mg(NO₃)₂ + Pb (displacement)'],
+['Zn','PbNO32','Pb','ZnNO32',0,.05,20,'Zn + Pb(NO₃)₂ → Zn(NO₃)₂ + Pb (displacement)'],
+['Fe','PbNO32','Pb','FeNO32',0,.04,15,'Fe + Pb(NO₃)₂ → Fe(NO₃)₂ + Pb (displacement)'],
+['Al','PbNO32','Pb','AlNO33',0,.05,25,'2Al + 3Pb(NO₃)₂ → 2Al(NO₃)₃ + 3Pb (displacement)'],
+// ice, dry ice
+['Salt','Ice','0','Saltwater',-30,.04,12,'NaCl + ice → brine (salt lowers the freezing point)'],
+['DryIce','Water','CO2_g','Steam',0,.1,0,'CO₂(s) + H₂O → fog (CO₂ gas + water vapour)'],
+// reductions
+['Coal','Rust','CO2_g','Fe',800,.2,-30,'2Fe₂O₃ + 3C → 4Fe + 3CO₂ (blast furnace)'],['C','Rust','CO2_g','Fe',800,.2,-30,'2Fe₂O₃ + 3C → 4Fe + 3CO₂ (blast furnace)'],
+['Coal','CuO','CO2_g','Cu',500,.3,-10,'2CuO + C → 2Cu + CO₂ (reduction)'],['C','CuO','CO2_g','Cu',500,.3,-10,'2CuO + C → 2Cu + CO₂ (reduction)'],
+['H2_g','CuO','Steam','Cu',300,.3,20,'CuO + H₂ → Cu + H₂O (reduction)'],
+['Coal','Sand','CO_g','Si',1500,.1,-50,'SiO₂ + 2C → Si + 2CO (silicon smelting)'],['C','Sand','CO_g','Si',1500,.1,-50,'SiO₂ + 2C → Si + 2CO (silicon smelting)'],
+['Mg','CO2_g','MgO','C',500,.3,800,'2Mg + CO₂ → 2MgO + C (Mg burns in CO₂)'],
+// gases dissolving
+['NO2_g','Water','0','HNO3',0,.3,20,'3NO₂ + H₂O → 2HNO₃ + NO (simplified)'],
+['SO2_g','Water','0','H2SO3',0,.3,10,'SO₂ + H₂O → H₂SO₃ (acid rain)'],
+['NH3_g','Water','0','NH3aq',0,.4,20,'NH₃ + H₂O ⇌ NH₄⁺ + OH⁻ (alkaline solution)'],
+// precipitates
+['PbNO32','Salt','PbCl2','NaNO3',0,.4,0,'Pb(NO₃)₂ + 2NaCl → PbCl₂↓ + 2NaNO₃ (precipitation)'],
+['PbNO32','Saltwater','PbCl2','NaNO3',0,.4,0,'Pb(NO₃)₂ + 2NaCl → PbCl₂↓ + 2NaNO₃ (precipitation)'],
+['AgNO3','KI','AgI','KNO3',0,.5,0,'AgNO₃ + KI → AgI↓ + KNO₃ (yellow precipitate)'],
+// sulfides
+['Hg_l','S','HgS','0',0,.05,20,'Hg + S → HgS (cinnabar)'],
+['Fe','S','FeS','0',150,.08,100,'Fe + S → FeS'],['Fe','S_l','FeS','0',150,.2,100,'Fe + S → FeS'],
+['Zn','S','ZnS','0',150,.08,100,'Zn + S → ZnS'],['Zn','S_l','ZnS','0',150,.2,100,'Zn + S → ZnS'],
+['Cu','S','CuS','0',150,.06,80,'Cu + S → CuS'],['Cu','S_l','CuS','0',150,.15,80,'Cu + S → CuS']
+].forEach(r=>R(...r));
+// Burning/decomposition: keys,ignitionT,selfProduct,oxCellProduct,heat,prob,noOxygenNeeded,eq
+function Bn(ks,ign,sp,op,h,pr,nox,eq){ks.forEach(k=>{if(ID[k]!=null)B[ID[k]]={ign,sp:pk(sp),op:pk(op),h,pr,nox,eq:'🔥 '+eq}})}
+Bn(['H2_g'],500,'Steam','Steam',700,.6,0,'2H₂ + O₂ → 2H₂O');Bn(['CH4_g'],540,'CO2_g','Steam',600,.5,0,'CH₄ + 2O₂ → CO₂ + 2H₂O');
+Bn(['C'],450,'CO2_g','Fire',300,.06,0,'C + O₂ → CO₂');Bn(['Coal'],300,'Ash','CO2_g',250,.04,0,'C + O₂ → CO₂ (coal)');
+Bn(['Wood'],280,'Fire','Smoke',120,.03,0,'Cellulose + O₂ → CO₂ + H₂O + ash');Bn(['Oil'],250,'Fire','Smoke',250,.1,0,'Hydrocarbon + O₂ → CO₂ + H₂O');
+Bn(['Ethanol','Ethanol_g'],300,'Fire','CO2_g',300,.2,0,'C₂H₅OH + 3O₂ → 2CO₂ + 3H₂O');Bn(['Sugar'],200,'Fire','Smoke',80,.05,0,'C₁₂H₂₂O₁₁ + 12O₂ → 12CO₂ + 11H₂O');
+Bn(['S','S_l'],250,'SO2_g','Fire',250,.1,0,'S + O₂ → SO₂');Bn(['P','P_l'],34,'P4O10','Fire',500,.3,0,'P₄ + 5O₂ → P₄O₁₀ (white P ignites at ~34°C)');
+Bn(['Mg'],500,'MgO','Fire',1200,.4,0,'2Mg + O₂ → 2MgO');Bn(['Ca'],550,'CaO','Fire',700,.2,0,'2Ca + O₂ → 2CaO');
+Bn(['Cu'],350,'CuO','0',60,.01,0,'2Cu + O₂ → 2CuO');Bn(['Fe'],700,'Rust','Fire',300,.05,0,'4Fe + 3O₂ → 2Fe₂O₃');
+Bn(['Al','Al_l'],800,'Al2O3','Fire',900,.1,0,'4Al + 3O₂ → 2Al₂O₃');
+Bn(['Gunpowder'],280,'Fire','Smoke',1500,.8,1,'2KNO₃ + S + 3C → K₂S + N₂ + 3CO₂ (rapid)');
+Bn(['CaCO3'],825,'CaO','CO2_g',-60,.2,1,'CaCO₃ → CaO + CO₂ (thermal decomposition)');
+Bn(['Si','Si_l'],900,'Sand','0',400,.05,0,'Si + O₂ → SiO₂ (silicon burns to sand)');
+Bn(['Na','Na_l'],115,'Na2O','Fire',300,.1,0,'4Na + O₂ → 2Na₂O');Bn(['K','K_l'],70,'K2O','Fire',350,.15,0,'4K + O₂ → 2K₂O');Bn(['Li','Li_l'],180,'Li2O','Fire',300,.1,0,'4Li + O₂ → 2Li₂O');
+Bn(['CO_g'],609,'CO2_g','CO2_g',300,.4,0,'2CO + O₂ → 2CO₂');
+Bn(['NaHCO3'],80,'Na2CO3','CO2_g',-20,.1,1,'2NaHCO₃ → Na₂CO₃ + H₂O + CO₂ (thermal decomposition)');
+Bn(['NH4Cl'],340,'NH3_g','HCl_g',-30,.1,1,'NH₄Cl → NH₃ + HCl (thermal decomposition)');
+// Explosive burns push nearby cells outward: radius per burning cell
+[['H2_g',2],['CH4_g',2],['Ethanol_g',2],['Gunpowder',4]].forEach(([k,r])=>{if(B[ID[k]])B[ID[k]].boom=r});
+// ---- Simulation
+const g=new Uint8Array(N),T=new Float32Array(N).fill(20),st=new Int32Array(N);
+const DX=[1,-1,0,0],DY=[0,0,1,-1];let fr=0,air=true;
+const logM=new Map();
+function logEq(e){const o=logM.get(e)||{n:0};o.n++;o.t=fr;logM.set(e,o);dirty=true}
+let dirty=false;
+function put(i,id){g[i]=id;const m=M[id];if(m.t0!==undefined&&m.t0>T[i]&&(m.s=='g'||m.s=='l'))T[i]=m.t0}
+function swap(i,j){const a=g[i];g[i]=g[j];g[j]=a;const t=T[i];T[i]=T[j];T[j]=t;st[i]=st[j]=fr}
+function can(a,j,dn){const b=g[j];if(!b)return true;const mb=M[b];if(mb.s=='w'||mb.s=='p')return false;return dn>0?a.d>mb.d:a.d<mb.d}
+function mv(x,y,i,m){
+ const s=m.s;if(s=='w')return;let dn=1;
+ if(s=='g'){dn=m.d<AIR?-1:1;if(Math.random()<.3){const nx=x+(Math.random()<.5?-1:1);if(nx>=0&&nx<W&&g[y*W+nx]==0)swap(i,y*W+nx);return}}
+ const ny=y+dn;
+ if(ny>=0&&ny<H){if(can(m,ny*W+x,dn)){swap(i,ny*W+x);return}
+  const o=Math.random()<.5?-1:1;for(const q of[o,-o]){const nx=x+q;if(nx>=0&&nx<W&&can(m,ny*W+nx,dn)){swap(i,ny*W+nx);return}}}
+ if(s!='p'){const o=Math.random()<.5?-1:1;let t=-1;for(let k=1;k<=3;k++){const nx=x+o*k;if(nx<0||nx>=W||g[y*W+nx]!=0)break;t=nx}if(t>=0)swap(i,y*W+t)}
+}
+function react(i,j,r){
+ if(r.pa>=0)put(i,r.pa);if(r.pb>=0)put(j,r.pb);T[i]+=r.h;T[j]+=r.h;
+ if(r.ex>=0){const x=i%W,y=(i/W)|0;for(let q=0;q<4;q++){const nx=x+DX[q],ny=y+DY[q];if(nx<0||ny<0||nx>=W||ny>=H)continue;const k=ny*W+nx;if(!g[k]){put(k,r.ex);break}}}
+ logEq(r.eq)}
+function burn(i,x,y,b){
+ let ox=-1,em=-1;const s=(Math.random()*4)|0;
+ for(let q=0;q<4;q++){const r=(q+s)&3,nx=x+DX[r],ny=y+DY[r];if(nx<0||ny<0||nx>=W||ny>=H)continue;const j=ny*W+nx;
+  if(ox<0&&(g[j]==O2||(air&&g[j]==0)))ox=j;if(em<0&&g[j]==0)em=j}
+ if(b.nox)ox=em;else if(ox<0)return false;
+ put(i,b.sp);T[i]+=b.h;
+ if(ox>=0&&b.op>=0){put(ox,b.op);T[ox]+=b.h;st[ox]=fr}
+ if(b.boom)blast(x,y,b.boom);logEq(b.eq);return true}
+function blast(cx,cy,r){
+ for(let dy=-r;dy<=r;dy++)for(let dx=-r;dx<=r;dx++){
+  const d2=dx*dx+dy*dy;if(d2>r*r||(!dx&&!dy))continue;
+  const x=cx+dx,y=cy+dy;if(x<0||y<0||x>=W||y>=H)continue;
+  const i=y*W+x,d=Math.sqrt(d2);T[i]+=60*(1-d/r);
+  const id=g[i];if(!id||M[id].s=='w'||st[i]==fr)continue;
+  const n=Math.round((r-d)*.8)+1,ux=dx/d,uy=dy/d;let tx=x,ty=y;
+  for(let k=1;k<=n;k++){const ax=Math.round(x+ux*k),ay=Math.round(y+uy*k);if(ax<0||ay<0||ax>=W||ay>=H||g[ay*W+ax])break;tx=ax;ty=ay}
+  if(tx!=x||ty!=y)swap(i,ty*W+tx)}}
+function step(){
+ fr++;
+ for(let y=H-1;y>=0;y--){const ltr=Math.random()<.5;
+  for(let k=0;k<W;k++){
+   const x=ltr?k:W-1-k,i=y*W+x,id=g[i];
+   if(id==0){T[i]+=(20-T[i])*.03;continue}
+   if(st[i]==fr)continue;
+   const m=M[id],r=(Math.random()*4)|0,nx=x+DX[r],ny=y+DY[r],ok=nx>=0&&ny>=0&&nx<W&&ny<H,j=ok?ny*W+nx:-1;
+   if(ok){const c=Math.min(m.cond,M[g[j]].cond),d=(T[j]-T[i])*c;T[i]+=d;T[j]-=d}
+   if(id!=FIRE)T[i]+=(20-T[i])*.002;
+   let nm=-1;if(m.hot&&T[i]>m.hot[0])nm=m.hot[1];else if(m.cold&&T[i]<m.cold[0])nm=m.cold[1];
+   if(nm>=0){put(i,nm);continue}
+   if(id==FIRE){T[i]=Math.max(T[i],700);if(Math.random()<.05)put(i,Math.random()<.4?SMOKE:0)}
+   else if(id==SMOKE&&Math.random()<.004){g[i]=0;continue}
+   if(ok){const rs=RX.get(id*1000+g[j]);if(rs)for(const q of rs)if((T[i]>=q.T||T[j]>=q.T)&&Math.random()<q.pr){react(i,j,q);st[i]=st[j]=fr;break}}
+   if(st[i]==fr)continue;
+   const b=B[id];if(b&&T[i]>b.ign&&Math.random()<b.pr&&burn(i,x,y,b)){st[i]=fr;continue}
+   mv(x,y,i,m);
+  }}
+}
+// pH colours (aqueous solutions and a few gases; everything else is dimmed in pH view)
+const PHV={HCl:1,H2SO4:0,HNO3:1,Vinegar:3,HCl_g:2,Water:7,Saltwater:7,Steam:7,NaOAc:8.5,NaOH:14,KOH:14,LiOH:13,Limewater:12.4,NH3_g:11,NH4Cl:5,CuSO4:4,FeSO4:5,ZnSO4:5.5,ZnCl2:5.5,MgCl2:6.5,FeCl2:5,AlCl3:3.5,CaCl2:7,AgNO3:6,NaNO3:7,CuNO32:4,PbNO32:5,KI:7,KNO3:7,NaHCO3:8.3,KCl:7,Na2SO4:7,K2SO4:7,NH3aq:11,H2SO3:2,CaOAc:8,CaNO32:7,MgSO4:6.5,Al2SO43:3.5,MgNO32:6.5,ZnNO32:5.5,FeNO32:5,AlNO33:3.5,Na2CO3:11.5};
+const PHS=[[0,[220,30,30]],[3,[240,140,30]],[5,[240,220,40]],[7,[60,190,80]],[10,[40,120,220]],[14,[130,50,200]]];
+const PHT=M.map(m=>{const p=PHV[m.k];if(p==null)return null;let k=1;while(k<PHS.length-1&&p>PHS[k][0])k++;const a=PHS[k-1],b=PHS[k];return mx(a[1],b[1],Math.max(0,Math.min(1,(p-a[0])/(b[0]-a[0]))))});
+function PHC(id){return PHT[id]||M[id].c.map(v=>v*.25|0)}
+// ---- Rendering
+const cv=document.getElementById('cv'),ctx=cv.getContext('2d'),img=ctx.createImageData(W,H),u32=new Uint32Array(img.data.buffer);
+function hc(t){if(t<20)return mx([120,200,255],[15,18,28],Math.max(0,(t+200)/220));if(t<400)return mx([15,18,28],[200,40,20],(t-20)/380);
+ if(t<1000)return mx([200,40,20],[255,200,40],(t-400)/600);return mx([255,200,40],[255,255,255],Math.min(1,(t-1000)/1500))}
+function draw(){
+ const hv=document.getElementById('hv').checked,ph=document.getElementById('phv').checked;
+ for(let i=0;i<N;i++){const id=g[i],t=T[i];let c;
+  if(hv)c=hc(t);
+  else if(ph&&id)c=PHC(id);
+  else if(id==0){c=[11,13,18];if(t>300)c=mx(c,[255,90,20],Math.min(.6,(t-300)/2500))}
+  else{const m=M[id];c=m.c;
+   if(id==FIRE)c=Math.random()<.5?[255,200,40]:[255,90,15];
+   else{const n=((i*2654435761)>>>0)%15-7;c=[c[0]+n,c[1]+n,c[2]+n];
+    if(t>500&&m.s!='g')c=mx(c,[255,110,20],Math.min(.85,(t-500)/900));else if(t<-30&&m.s!='g')c=mx(c,[170,215,255],.25)}}
+  u32[i]=(255<<24)|(Math.max(0,Math.min(255,c[2]))<<16)|(Math.max(0,Math.min(255,c[1]))<<8)|Math.max(0,Math.min(255,c[0]))}
+ ctx.putImageData(img,0,0)}
+// ---- UI
+const $=s=>document.querySelector(s);
+let sel=ID.Sand,cat='Elements',paused=false,down=false,erase=false,px=0,py=0;
+const TOOLS=[['heat','🔥 Heat'],['cool','❄️ Cool'],['mix','🌀 Mix'],['erase','Eraser']];
+function pal(){
+ const q=$('#q').value.toLowerCase(),box=$('#pal');box.innerHTML='';
+ $('#selname').textContent='Brush: '+(typeof sel=='number'?M[sel].n:TOOLS.find(t=>t[0]==sel)[1]);
+ TOOLS.forEach(([k,n])=>{const b=document.createElement('button');b.textContent=n;b.className=sel==k?'on':'';b.onclick=()=>{sel=k;pal()};box.appendChild(b)});
+ M.forEach((m,id)=>{if(!id)return;if(q?!(m.n.toLowerCase().includes(q)||m.k.toLowerCase().includes(q)):m.cat!=cat)return;
+  const b=document.createElement('button');b.className=sel==id?'on':'';b.title=m.n;
+  b.innerHTML='<i style="background:rgb('+m.c+')"></i><span>'+m.n+'</span><small>'+({w:'solid',p:'powder',l:'liquid',g:'gas'}[m.s])+'</small>';
+  b.onclick=()=>{sel=id;pal()};box.appendChild(b)})}
+['Elements','Compounds','Materials'].forEach(c=>{const b=document.createElement('button');b.textContent=c;b.onclick=()=>{cat=c;$('#q').value='';pal()};$('#tabs').appendChild(b)});
+$('#q').oninput=pal;pal();
+// Mix: shuffle powders + liquids inside the brush among themselves (walls, solids, gases and empty cells stay put)
+function mixBrush(r,cx,cy){
+ const idx=[];
+ for(let dy=-r;dy<=r;dy++)for(let dx=-r;dx<=r;dx++){
+  if(dx*dx+dy*dy>r*r)continue;const x=cx+dx,y=cy+dy;if(x<0||y<0||x>=W||y>=H)continue;
+  const i=y*W+x,id=g[i];if(!id)continue;const s=M[id].s;if(s=='p'||s=='l')idx.push(i)}
+ const n=idx.length;if(n<2)return;
+ const ids=idx.map(i=>g[i]),ts=idx.map(i=>T[i]);
+ for(let k=n-1;k>0;k--){const j=(Math.random()*(k+1))|0;
+  [ids[k],ids[j]]=[ids[j],ids[k]];[ts[k],ts[j]]=[ts[j],ts[k]]}
+ for(let k=0;k<n;k++){g[idx[k]]=ids[k];T[idx[k]]=ts[k];st[idx[k]]=fr}}
+function paint(){
+ const r=+$('#br').value,cx=px,cy=py;
+ if(sel=='mix'&&!erase){mixBrush(r,cx,cy);return}
+ for(let dy=-r;dy<=r;dy++)for(let dx=-r;dx<=r;dx++){
+  if(dx*dx+dy*dy>r*r)continue;const x=cx+dx,y=cy+dy;if(x<0||y<0||x>=W||y>=H)continue;const i=y*W+x;
+  if(erase||sel=='erase'){g[i]=0;T[i]=20}
+  else if(sel=='heat')T[i]=Math.min(5000,T[i]+40);else if(sel=='cool')T[i]=Math.max(-273,T[i]-40);
+  else if(g[i]==0){const m=M[sel];if(m.s=='g'?Math.random()<.3:(m.s=='w'||Math.random()<.7)){g[i]=sel;T[i]=m.t0??20}}}}
+function pos(e){const b=cv.getBoundingClientRect();px=Math.floor((e.clientX-b.left)/b.width*W);py=Math.floor((e.clientY-b.top)/b.height*H);ring()}
+function ring(){const r=+$('#br').value,e=$('#ring');$('#brv').textContent=r;if(px<0||py<0||px>=W||py>=H){e.style.display='none';return}e.style.display='block';e.style.left=(px-r)/W*100+'%';e.style.top=(py-r)/H*100+'%';e.style.width=(2*r+1)/W*100+'%';e.style.height=(2*r+1)/H*100+'%'}
+function bump(d){const br=$('#br'),v=+br.value,s=Math.max(1,Math.round(v*.12));br.value=v+d*s;ring()}
+cv.addEventListener('pointerdown',e=>{pushU();down=true;erase=e.button==2;pos(e);cv.setPointerCapture(e.pointerId)});
+cv.addEventListener('pointerup',e=>{down=false;if(e.pointerType=='touch'){px=-1;ring()}});cv.addEventListener('pointerleave',()=>{if(!down){px=-1;ring()}});
+$('#br').oninput=ring;
+cv.addEventListener('wheel',e=>{e.preventDefault();bump(e.deltaY<0?1:-1)},{passive:false});
+document.addEventListener('keydown',e=>{if(e.target.type=='text')return;if(e.key=='[')bump(-1);else if(e.key==']')bump(1);else if(e.key==' '){e.preventDefault();$('#pz').click()}});cv.addEventListener('contextmenu',e=>e.preventDefault());
+cv.addEventListener('pointermove',e=>{pos(e);if(px>=0&&py>=0&&px<W&&py<H){const i=py*W+px,m=M[g[i]];
+ $('#info').textContent=(g[i]?m.n+' · '+({w:'solid',p:'powder',l:'liquid',g:'gas'}[m.s]):'Empty (air)')+' · '+T[i].toFixed(0)+'°C'}});
+$('#pz').onclick=e=>{paused=!paused;e.target.textContent=paused?'Resume':'Pause'};
+$('#cl').onclick=()=>{pushU();g.fill(0);T.fill(20)};$('#air').onchange=e=>air=e.target.checked;
+function renderLog(){const a=[...logM].sort((p,q)=>q[1].t-p[1].t).slice(0,7);
+ $('#log').innerHTML='<b>Reaction log</b>'+a.map(([e,o])=>'<div><b>×'+o.n+'</b> '+e+'</div>').join('')}
+// Undo / redo / save / load
+const UND=[],RED=[];
+const snap=()=>({g:g.slice(),T:T.slice()});
+function pushU(){UND.push(snap());if(UND.length>40)UND.shift();RED.length=0}
+function restore(s){g.set(s.g);T.set(s.T)}
+function undo(){if(!UND.length)return;RED.push(snap());restore(UND.pop())}
+function redo(){if(!RED.length)return;UND.push(snap());restore(RED.pop())}
+$('#un').onclick=undo;$('#re').onclick=redo;
+document.addEventListener('keydown',e=>{if(e.target.type=='text')return;const k=e.key.toLowerCase();if((e.ctrlKey||e.metaKey)&&k=='z'){e.preventDefault();e.shiftKey?redo():undo()}else if((e.ctrlKey||e.metaKey)&&k=='y'){e.preventDefault();redo()}});
+const b64=u=>{let s='';for(let i=0;i<u.length;i+=8192)s+=String.fromCharCode.apply(null,u.subarray(i,i+8192));return btoa(s)};
+const unb64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+const flash=t=>{$('#info').textContent=t};
+$('#sv').onclick=()=>{try{localStorage.setItem('chem1',JSON.stringify({g:b64(g),T:b64(new Uint8Array(T.buffer))}));flash('Scene saved in this browser')}catch(e){flash('Save failed')}};
+$('#ld').onclick=()=>{try{const o=JSON.parse(localStorage.getItem('chem1'));if(!o){flash('Nothing saved yet');return}pushU();g.set(unb64(o.g));T.set(new Float32Array(unb64(o.T).buffer));flash('Scene loaded')}catch(e){flash('Load failed')}};
+function loop(){if(down)paint();if(!paused){const n=+$('#sp').value;for(let k=0;k<n;k++)step()}draw();if(dirty&&fr%8==0){renderLog();dirty=false}requestAnimationFrame(loop)}
+loop();
+</script></body></html>
